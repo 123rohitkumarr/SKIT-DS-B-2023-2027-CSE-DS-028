@@ -12,8 +12,6 @@ and computes clinical intent representations for Hadoti & Marwari speech transcr
 using Google's MuRIL (Multilingual Representations for Indian Languages).
 """
 
-import torch
-from transformers import AutoTokenizer, AutoModel
 import re
 
 class RegionalTransformerPipeline:
@@ -24,10 +22,12 @@ class RegionalTransformerPipeline:
         pre-trained on Indian languages including Devanagari script.
         """
         self.model_name = model_name
-        self.device = torch.device("cpu")
+        # Defer heavy torch/transformers imports until load_model() is explicitly called
+        self.device = "cpu"
         self.tokenizer = None
         self.model = None
         self._is_loaded = False
+        self._torch = None
         
     def load_model(self):
         """Attempts to load the Transformer model; provides graceful fallback if offline."""
@@ -35,6 +35,11 @@ class RegionalTransformerPipeline:
             return True
         print(f"Loading multilingual transformer: {self.model_name}...")
         try:
+            import torch
+            from transformers import AutoTokenizer, AutoModel
+
+            self._torch = torch
+            self.device = torch.device("cpu")
             self.tokenizer = AutoTokenizer.from_pretrained(self.model_name)
             self.model = AutoModel.from_pretrained(self.model_name)
             self.model.to(self.device)
@@ -56,6 +61,7 @@ class RegionalTransformerPipeline:
                 return None
         
         try:
+            torch = self._torch
             inputs = self.tokenizer(
                 text, 
                 padding=True, 
