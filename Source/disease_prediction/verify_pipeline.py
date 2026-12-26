@@ -110,6 +110,26 @@ def check_hadoti_and_marwari_transcripts():
     assert greeting_res["predicted_disease"] is None
     print(f"  OK | Greeting MF2.ogg handled safely: {greeting_res['message']}")
 
+    print("\n[CHECK 4B] Hybrid Dialect-Aware Chat Turn (Intent + Regional + Public + Dialect Reply)...")
+    assert predictor.intent_pipeline is not None, "Expected regional_intent_pipeline.joblib"
+    assert predictor.regional_pipeline is not None, "Expected regional_disease_pipeline.joblib"
+
+    chat_cases = [
+        ("Hadoti Medical (M1)", str(df_h.loc["M1.m4a", "transcript"])),
+        ("Hadoti Medical (M11)", str(df_h.loc["M11.mp4", "transcript"])),
+        ("Hadoti Normal (M6)", str(df_h.loc["M6.m4a", "transcript"])),
+        ("Marwari Medical (MF97)", str(df_m.loc["MF97.ogg", "transcript"])),
+        ("Marwari Medical (MM23)", str(df_m.loc["MM23.ogg", "transcript"])),
+        ("Marwari Greeting (MF2)", str(df_m.loc["MF2.ogg", "transcript"])),
+    ]
+    for label, text in chat_cases:
+        c_res = predictor.predict_chat_turn(text)
+        print(
+            f"  OK | {label:<22} | dialect={c_res['dialect']:<19} | intent={c_res['intent']:<19} | "
+            f"pred={str(c_res['predicted_disease']):<35} | src={c_res.get('prediction_source', '-')}"
+        )
+        print(f"       reply: {c_res['reply_text']}")
+
 
 def check_sprint_1_to_4_regression():
     print("\n[CHECK 5] Sprint 1-4 regression checks (data_processing & nlp_processing)...")

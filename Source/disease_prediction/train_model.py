@@ -39,7 +39,7 @@ from sklearn.metrics import (
 )
 from sklearn.model_selection import GridSearchCV, StratifiedKFold, train_test_split
 from sklearn.naive_bayes import MultinomialNB
-from sklearn.pipeline import Pipeline
+from sklearn.pipeline import FeatureUnion, Pipeline
 from sklearn.svm import SVC
 
 warnings.filterwarnings("ignore", category=UserWarning, module=r"sklearn\.utils\._response")
@@ -49,11 +49,24 @@ if sys.platform == "win32":
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_DIR = os.path.abspath(os.path.join(SCRIPT_DIR, "..", ".."))
+SOURCE_DIR = os.path.abspath(os.path.join(SCRIPT_DIR, ".."))
+if SOURCE_DIR not in sys.path:
+    sys.path.insert(0, SOURCE_DIR)
+
+from nlp_processing.dialect_lexicon import DIALECT_STOPWORDS
+
 DEFAULT_PUBLIC_PATH = os.path.join(REPO_DIR, "Data", "Public", "symptom2disease_clean.csv")
 DEFAULT_REGIONAL_PATH = os.path.join(REPO_DIR, "Data", "Processed", "disease_annotation_template.csv")
+DEFAULT_INTENT_PATH = os.path.join(REPO_DIR, "Data", "Processed", "regional_intent_dataset.csv")
 ARTIFACTS_DIR = os.path.join(SCRIPT_DIR, "artifacts")
 
-TARGET_CANDIDATE_COLS = ["verified_disease_label", "disease", "disease_label", "diagnosis", "label"]
+REGIONAL_FILLER_WORDS = set(DIALECT_STOPWORDS) | {
+    "डॉक्टर", "साब", "साहब", "सहाब", "साप", "जी", "हाँ", "हा", "हां",
+    "रियो", "रही", "रहे", "लागे", "लाग", "होवे", "आवे", "जावे", "पड़े",
+    "थाने", "महाने", "म्हाने", "थारो", "थारी", "मारो", "मारी", "मने", "मन",
+}
+
+TARGET_CANDIDATE_COLS = ["verified_disease_label", "intent_label", "disease", "disease_label", "diagnosis", "label"]
 
 
 def find_target_column(df: pd.DataFrame):
@@ -64,17 +77,27 @@ def find_target_column(df: pd.DataFrame):
     return None
 
 
-def build_regional_feature_text(df: pd.DataFrame) -> pd.Series:
-    """Combine standardized regional symptom text, body parts, and severity level."""
+def build_regional_feature_text(df: pd.DataFrame, include_severity: bool = False, strip_fillers: bool = True) -> pd.Series:
+    """Combine normalized Hadoti/Marwari transcript with extracted clinical features."""
+    transcript = (
+        df["normalized_transcript"].fillna("").astype(str)
+        if "normalized_transcript" in df.columns
+        else (df["raw_transcript"].fillna("").astype(str) if "raw_transcript" in df.columns else pd.Series("", index=df.index))
+    )
+    if strip_fillers:
+        transcript = transcript.apply(
+            lambda t: " ".join(w for w in str(t).split() if w.strip("।,.?!- ") not in REGIONAL_FILLER_WORDS)
+        )
     symptoms = df["extracted_symptoms"].fillna("").astype(str).str.replace(";", " ", regex=False)
     body_parts = (
         df["affected_body_parts"].fillna("").astype(str).str.replace(";", " ", regex=False)
         if "affected_body_parts" in df.columns
-        else ""
+        else pd.Series("", index=df.index)
     )
-    severity = df["severity_level"].fillna("").astype(str) if "severity_level" in df.columns else ""
-    combined = (symptoms + " " + body_parts + " " + severity).str.replace(r"\s+", " ", regex=True).str.strip()
-    return combined
+    severity = df["severity_level"].fillna("").astype(str) if (include_severity and "severity_level" in df.columns) else ""
+    # Repeat standardized clinical entities once to balance Devanagari subword volume
+    combined = (transcript + " " + symptoms + " " + symptoms + " " + body_parts + " " + severity)
+    return combined.str.replace(r"\s+", " ", regex=True).str.strip()
 
 
 def load_public_dataset(data_path: str) -> Tuple[pd.DataFrame, str, Dict[str, Any]]:
@@ -140,7 +163,20 @@ def load_regional_dataset(data_path: str) -> Tuple[pd.DataFrame, str, Dict[str, 
     has_symptoms = df["extracted_symptoms"].notna() & (df["extracted_symptoms"].astype(str).str.strip() != "")
     verified_mask = (status_series == "verified") & has_label if "label_status" in df.columns else has_label
 
-    verified_df = df[verified_mask & has_symptoms].copy()
+    verified_df = df[verified_mask].copy()
+    if len(verified_df) > 0:
+        verified_df["feature_text"] = build_regional_feature_text(verified_df)
+        verified_df = verified_df[verified_df["feature_text"] != ""].copy()
+
+    # Drop singleton classes (< 2 samples) transparently so stratified split & CV remain valid
+    singleton_classes = {}
+    if len(verified_df) > 0:
+        counts = verified_df[target_col].astype(str).value_counts()
+        singletons = counts[counts < 2]
+        if len(singletons) > 0:
+            singleton_classes = singletons.to_dict()
+            verified_df = verified_df[~verified_df[target_col].astype(str).isin(singletons.index)].copy()
+
     audit_info = {
         "dataset_mode": "regional",
         "data_path": data_path,
@@ -149,6 +185,7 @@ def load_regional_dataset(data_path: str) -> Tuple[pd.DataFrame, str, Dict[str, 
         "unique_rows": len(df),
         "rows_with_symptoms": int(has_symptoms.sum()),
         "status_counts": status_counts,
+        "excluded_singleton_classes": singleton_classes,
         "usable_rows": len(verified_df),
     }
 
@@ -159,58 +196,86 @@ def load_regional_dataset(data_path: str) -> Tuple[pd.DataFrame, str, Dict[str, 
             "Data/Processed/disease_annotation_template.csv before regional supervised training."
         )
 
-    verified_df["feature_text"] = build_regional_feature_text(verified_df)
-    verified_df = verified_df[verified_df["feature_text"] != ""].copy()
     return verified_df, target_col, audit_info
 
 
-def get_candidate_models(random_state: int = 42) -> List[Tuple[str, Any, Dict[str, List[Any]]]]:
+def load_intent_dataset(data_path: str) -> Tuple[pd.DataFrame, str, Dict[str, Any]]:
+    """Load Stage-1 Medical vs Normal_Conversation regional dataset (all 172 rows)."""
+    df = pd.read_csv(data_path)
+    total_rows = len(df)
+    if "intent_label" not in df.columns:
+        raise ValueError(f"Expected 'intent_label' column in {data_path}, found {list(df.columns)}")
+
+    df["feature_text"] = build_regional_feature_text(df, include_severity=False, strip_fillers=False)
+    df = df[(df["feature_text"] != "") & df["intent_label"].notna()].copy()
+
+    audit_info = {
+        "dataset_mode": "intent",
+        "data_path": data_path,
+        "total_rows": total_rows,
+        "usable_rows": len(df),
+        "class_distribution": df["intent_label"].value_counts().to_dict(),
+    }
+    return df, "intent_label", audit_info
+
+
+def get_candidate_models(
+    random_state: int = 42, dataset_mode: str = "public"
+) -> List[Tuple[str, Any, Any]]:
     """Return the 4 Scikit-learn algorithms and hyperparameter grids for GridSearchCV."""
+    if dataset_mode == "public":
+        tfidf_grid = [
+            {
+                "tfidf__ngram_range": [(1, 1), (1, 2)],
+                "tfidf__min_df": [1, 2],
+            }
+        ]
+    else:
+        # FeatureUnion (word + char_wb) combines exact symptom tags with Devanagari subword robustness
+        tfidf_grid = [
+            {
+                "tfidf__word__ngram_range": [(1, 1), (1, 2)],
+                "tfidf__char__min_df": [1, 2],
+            }
+        ]
+
+    def expand_grid(clf_params: Dict[str, List[Any]]) -> List[Dict[str, List[Any]]]:
+        return [{**tg, **clf_params} for tg in tfidf_grid]
+
     return [
         (
             "LogisticRegression",
             LogisticRegression(max_iter=1500, solver="lbfgs", random_state=random_state),
-            {
-                "tfidf__ngram_range": [(1, 1), (1, 2)],
-                "tfidf__min_df": [1, 2],
-                "tfidf__max_features": [None, 3000],
-                "clf__C": [1.0, 5.0, 10.0],
-                "clf__class_weight": ["balanced", None],
-            },
+            expand_grid({"clf__C": [1.0, 5.0, 10.0], "clf__class_weight": ["balanced", None]}),
         ),
         (
             "RandomForest",
             RandomForestClassifier(random_state=random_state),
-            {
-                "tfidf__ngram_range": [(1, 1), (1, 2)],
-                "tfidf__min_df": [1, 2],
-                "clf__n_estimators": [150, 250],
-                "clf__max_depth": [None, 25],
-                "clf__min_samples_split": [2, 5],
-                "clf__class_weight": ["balanced"],
-            },
+            expand_grid(
+                {
+                    "clf__n_estimators": [150, 250],
+                    "clf__max_depth": [None, 25],
+                    "clf__min_samples_split": [2, 5],
+                    "clf__class_weight": ["balanced"],
+                }
+            ),
         ),
         (
             "SVM",
             SVC(probability=True, random_state=random_state),
-            {
-                "tfidf__ngram_range": [(1, 1), (1, 2)],
-                "tfidf__min_df": [1, 2],
-                "clf__kernel": ["linear", "rbf"],
-                "clf__C": [1.0, 5.0],
-                "clf__gamma": ["scale"],
-                "clf__class_weight": ["balanced"],
-            },
+            expand_grid(
+                {
+                    "clf__kernel": ["linear", "rbf"],
+                    "clf__C": [1.0, 5.0, 10.0],
+                    "clf__gamma": ["scale"],
+                    "clf__class_weight": ["balanced"],
+                }
+            ),
         ),
         (
             "MultinomialNB",
             MultinomialNB(),
-            {
-                "tfidf__ngram_range": [(1, 1), (1, 2)],
-                "tfidf__min_df": [1, 2],
-                "tfidf__max_features": [None, 3000],
-                "clf__alpha": [0.05, 0.1, 0.5, 1.0],
-            },
+            expand_grid({"clf__alpha": [0.05, 0.1, 0.5, 1.0]}),
         ),
     ]
 
@@ -227,7 +292,12 @@ def train_disease_model(
     Pipelines and StratifiedKFold GridSearchCV on the training split only.
     """
     if data_path is None:
-        data_path = DEFAULT_PUBLIC_PATH if dataset_mode == "public" else DEFAULT_REGIONAL_PATH
+        if dataset_mode == "public":
+            data_path = DEFAULT_PUBLIC_PATH
+        elif dataset_mode == "regional":
+            data_path = DEFAULT_REGIONAL_PATH
+        else:
+            data_path = DEFAULT_INTENT_PATH
 
     if not os.path.exists(data_path):
         raise FileNotFoundError(f"Dataset not found at: {data_path}")
@@ -236,8 +306,10 @@ def train_disease_model(
         clean_df, target_col, audit_info = load_public_dataset(data_path)
     elif dataset_mode == "regional":
         clean_df, target_col, audit_info = load_regional_dataset(data_path)
+    elif dataset_mode == "intent":
+        clean_df, target_col, audit_info = load_intent_dataset(data_path)
     else:
-        raise ValueError(f"Unsupported dataset_mode: {dataset_mode}. Use 'public' or 'regional'.")
+        raise ValueError(f"Unsupported dataset_mode: {dataset_mode}. Use 'public', 'regional', or 'intent'.")
 
     print("=" * 70)
     print(f"SPRINT 5: DISEASE PREDICTION TRAINING ({dataset_mode.upper()} DATASET)")
@@ -272,7 +344,7 @@ def train_disease_model(
     train_min_count = int(y_train.value_counts().min())
     cv_splits = min(5, train_min_count)
 
-    candidates = get_candidate_models(random_state=random_state)
+    candidates = get_candidate_models(random_state=random_state, dataset_mode=dataset_mode)
     cv_comparison = []
     best_model_name = None
     best_pipeline = None
@@ -286,9 +358,19 @@ def train_disease_model(
     stop_words = "english" if dataset_mode == "public" else None
 
     for model_name, estimator, param_grid in candidates:
+        if dataset_mode == "public":
+            vectorizer_step = TfidfVectorizer(lowercase=True, stop_words=stop_words, sublinear_tf=True)
+        else:
+            vectorizer_step = FeatureUnion(
+                [
+                    ("word", TfidfVectorizer(analyzer="word", lowercase=True, sublinear_tf=True)),
+                    ("char", TfidfVectorizer(analyzer="char_wb", ngram_range=(3, 5), lowercase=True, sublinear_tf=True)),
+                ]
+            )
+
         pipeline = Pipeline(
             [
-                ("tfidf", TfidfVectorizer(lowercase=True, stop_words=stop_words, sublinear_tf=True)),
+                ("tfidf", vectorizer_step),
                 ("clf", estimator),
             ]
         )
@@ -310,7 +392,6 @@ def train_disease_model(
             cv_accuracy = float(search.cv_results_["mean_test_accuracy"][best_idx])
             params = search.best_params_
         else:
-            pipeline.set_params(tfidf__ngram_range=(1, 2))
             pipeline.fit(X_train, y_train)
             fitted_pipe = pipeline
             cv_macro_f1 = float("nan")
@@ -367,8 +448,15 @@ def train_disease_model(
     print(cm)
 
     os.makedirs(artifacts_dir, exist_ok=True)
-    pipeline_path = os.path.join(artifacts_dir, "best_disease_pipeline.joblib")
-    meta_path = os.path.join(artifacts_dir, "model_metadata.json")
+    if dataset_mode == "public":
+        pipeline_path = os.path.join(artifacts_dir, "best_disease_pipeline.joblib")
+        meta_path = os.path.join(artifacts_dir, "model_metadata.json")
+    elif dataset_mode == "regional":
+        pipeline_path = os.path.join(artifacts_dir, "regional_disease_pipeline.joblib")
+        meta_path = os.path.join(artifacts_dir, "regional_model_metadata.json")
+    else:
+        pipeline_path = os.path.join(artifacts_dir, "regional_intent_pipeline.joblib")
+        meta_path = os.path.join(artifacts_dir, "regional_intent_metadata.json")
 
     joblib.dump(best_pipeline, pipeline_path)
 
@@ -410,9 +498,9 @@ def main():
     parser = argparse.ArgumentParser(description="Train Sprint 5 Disease Prediction Model")
     parser.add_argument(
         "--dataset-mode",
-        choices=["public", "regional"],
+        choices=["public", "regional", "intent"],
         default="public",
-        help="Train on Dataset A ('public') or verified Dataset B ('regional')",
+        help="Train on Dataset A ('public'), verified Dataset B ('regional'), or Stage-1 Medical vs Normal ('intent')",
     )
     parser.add_argument("--data", default=None, help="Optional custom dataset CSV path")
     parser.add_argument("--artifacts-dir", default=ARTIFACTS_DIR, help="Directory to save artifacts")

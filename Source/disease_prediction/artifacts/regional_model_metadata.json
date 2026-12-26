@@ -1,0 +1,241 @@
+{
+  "dataset_mode": "regional",
+  "dataset_source": "Regional Dataset B (Verified)",
+  "best_model": "SVM",
+  "best_params": {
+    "clf__C": 1.0,
+    "clf__class_weight": "balanced",
+    "clf__gamma": "scale",
+    "clf__kernel": "rbf",
+    "tfidf__char__min_df": 1,
+    "tfidf__word__ngram_range": [
+      1,
+      1
+    ]
+  },
+  "cv_splits": 4,
+  "cv_macro_f1": 0.6802,
+  "train_samples": 96,
+  "test_samples": 25,
+  "test_metrics": {
+    "accuracy": 0.64,
+    "precision_macro": 0.66,
+    "precision_weighted": 0.6587,
+    "recall_macro": 0.6267,
+    "recall_weighted": 0.64,
+    "macro_f1": 0.6145,
+    "weighted_f1": 0.6117
+  },
+  "classes": [
+    "Anemia & Nutritional Deficiency",
+    "Diabetes",
+    "Eye Infection (Conjunctivitis)",
+    "Gastrointestinal & Food Poisoning",
+    "Hypertension & Cardiac / Preeclampsia",
+    "Musculoskeletal & Sciatica",
+    "Respiratory Allergy, Asthma & Pneumonia",
+    "Thyroid & Hormonal (PCOD)",
+    "Urinary Tract Infection",
+    "Viral Fever, Flu & Throat Infection"
+  ],
+  "confusion_matrix": [
+    [
+      2,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1
+    ],
+    [
+      0,
+      2,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1
+    ],
+    [
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      3,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      3,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      2
+    ],
+    [
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1
+    ],
+    [
+      1,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      3
+    ]
+  ],
+  "classification_report": "                                         precision    recall  f1-score   support\n\n        Anemia & Nutritional Deficiency       0.67      0.67      0.67         3\n                               Diabetes       1.00      0.67      0.80         3\n         Eye Infection (Conjunctivitis)       1.00      1.00      1.00         1\n      Gastrointestinal & Food Poisoning       0.60      1.00      0.75         3\n  Hypertension & Cardiac / Preeclampsia       1.00      1.00      1.00         3\n             Musculoskeletal & Sciatica       1.00      1.00      1.00         1\nRespiratory Allergy, Asthma & Pneumonia       1.00      0.33      0.50         3\n              Thyroid & Hormonal (PCOD)       0.00      0.00      0.00         2\n                Urinary Tract Infection       0.00      0.00      0.00         1\n    Viral Fever, Flu & Throat Infection       0.33      0.60      0.43         5\n\n                               accuracy                           0.64        25\n                              macro avg       0.66      0.63      0.61        25\n                           weighted avg       0.66      0.64      0.61        25\n",
+  "candidate_comparison": [
+    {
+      "model": "LogisticRegression",
+      "cv_macro_f1": 0.677,
+      "cv_accuracy": 0.6979,
+      "best_params": {
+        "clf__C": 1.0,
+        "clf__class_weight": "balanced",
+        "tfidf__char__min_df": 1,
+        "tfidf__word__ngram_range": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "model": "RandomForest",
+      "cv_macro_f1": 0.6231,
+      "cv_accuracy": 0.6771,
+      "best_params": {
+        "clf__class_weight": "balanced",
+        "clf__max_depth": null,
+        "clf__min_samples_split": 2,
+        "clf__n_estimators": 250,
+        "tfidf__char__min_df": 1,
+        "tfidf__word__ngram_range": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "model": "SVM",
+      "cv_macro_f1": 0.6802,
+      "cv_accuracy": 0.6771,
+      "best_params": {
+        "clf__C": 1.0,
+        "clf__class_weight": "balanced",
+        "clf__gamma": "scale",
+        "clf__kernel": "rbf",
+        "tfidf__char__min_df": 1,
+        "tfidf__word__ngram_range": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "model": "MultinomialNB",
+      "cv_macro_f1": 0.6184,
+      "cv_accuracy": 0.6354,
+      "best_params": {
+        "clf__alpha": 0.1,
+        "tfidf__char__min_df": 2,
+        "tfidf__word__ngram_range": [
+          1,
+          1
+        ]
+      }
+    }
+  ],
+  "audit_info": {
+    "dataset_mode": "regional",
+    "data_path": "Data/Processed/regional_disease_verified_clean.csv",
+    "total_rows": 122,
+    "duplicates_removed": 0,
+    "unique_rows": 122,
+    "rows_with_symptoms": 103,
+    "status_counts": {
+      "verified": 122
+    },
+    "excluded_singleton_classes": {
+      "Migraine": 1
+    },
+    "usable_rows": 121
+  },
+  "disclaimer": "Preliminary ML prediction only — not a medical diagnosis."
+}
